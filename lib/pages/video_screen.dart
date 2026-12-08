@@ -9,21 +9,29 @@ import '../services/face_scanner.dart';
 import '../services/permission_service.dart';
 import '../services/session_manager.dart';
 
-
 class VideoScreen extends StatefulWidget {
-  const VideoScreen({super.key});
+  const VideoScreen({
+    super.key,
+    this.requestLessonPermissions = requestPermissions,
+    this.createLessonSession = createSessionFolder,
+  });
+
+  final Future<bool> Function() requestLessonPermissions;
+  final Future<Directory> Function() createLessonSession;
 
   @override
   VideoScreenState createState() => VideoScreenState();
 }
 
 class VideoScreenState extends State<VideoScreen> {
-  late VideoPlayerController _controller;
+  VideoPlayerController? _video;
+  VideoPlayerController get _controller => _video!;
+  String? _startupError;
+  bool _ready = false;
   Timer? _timer;
   Duration _remaining = Duration.zero;
   bool _isFaceDetected = true;
-  bool _warningDialogActive = false;
-  late Directory sessionFolder;
+  late Directory _sessionFolder;
 
   // Global key to access LearnerRecorder's state.
   final GlobalKey<LearnerRecorderState> _learnerRecorderKey = GlobalKey<LearnerRecorderState>();
@@ -31,65 +39,57 @@ class VideoScreenState extends State<VideoScreen> {
   @override
   void initState() {
     super.initState();
-    _askForPermissionsThenInit();
+    unawaited(_askForPermissionsThenInit());
   }
 
   Future<void> _askForPermissionsThenInit() async {
-    // 1) Request the permissions
-    bool granted = await requestPermissions();
-    if (!mounted) return;
-
-    if (!granted) {
-      // Show an alert or navigate back if permissions are critical
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text("Permissions Required"),
-          content: const Text("Camera and microphone permissions are needed."),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text("OK"),
-            )
-          ],
-        ),
-      );
-      return;
-    }
-
-    // If permissions are granted, initialize the session and video.
-    _initializeSessionAndVideo();
-  
-  }
-  
-  Future<void> _initializeSessionAndVideo() async {
     try {
-      // Create a unique session folder (from Step 1).
-      sessionFolder = await createSessionFolder();
-      debugPrint("Session folder created: ${sessionFolder.path}");
-      
-      // Initialize the lesson video player (using an asset for demonstration).
-      _controller = VideoPlayerController.asset('assets/videos/siu.mp4')
-        ..initialize().then((_) {
-          setState(() {
-            _remaining = _controller.value.duration;
-          });
-          _controller.play();
-          _startTimer();
+      final granted = await widget.requestLessonPermissions();
+      if (!mounted) return;
+      if (!granted) {
+        setState(() {
+          _startupError = 'Camera and microphone permissions are needed.';
         });
-      
-      // Update remaining time as the video plays.
-      _controller.addListener(() {
-        if (_controller.value.isInitialized) {
-          setState(() {
-            _remaining = _controller.value.duration - _controller.value.position;
-            if (_remaining.isNegative) _remaining = Duration.zero;
-          });
-        }
+        return;
+      }
+      final folder = await widget.createLessonSession();
+      if (!mounted) return;
+      final player = VideoPlayerController.asset('assets/videos/siu.mp4');
+      _video = player;
+      await player.initialize();
+      if (!mounted) return;
+
+      await player.play();
+      if (!mounted) return;
+      setState(() {
+        _sessionFolder = folder;
+        _remaining = player.value.duration;
+        _ready = true;
       });
-    } catch (e) {
-      debugPrint("Error in initialization: $e");
+      player.addListener(_updateRemaining);
+      _startTimer();
+    } catch (_) {
+      if (!mounted) return;
+      final failedPlayer = _video;
+      _video = null;
+      if (failedPlayer != null) unawaited(failedPlayer.dispose());
+      setState(() {
+        _startupError = 'Could not open the lesson. Please try again.';
+      });
     }
+  }
+
+  void _retryStartup() {
+    if (_startupError == null) return;
+    setState(() => _startupError = null);
+    unawaited(_askForPermissionsThenInit());
+  }
+
+  void _updateRemaining() {
+    if (!mounted || !_ready) return;
+    final value = _controller.value;
+    final remaining = value.duration - value.position;
+    setState(() => _remaining = remaining.isNegative ? Duration.zero : remaining);
   }
 
   // Timer that updates the remaining time and shows a completion dialog when the video ends.
@@ -108,93 +108,17 @@ class VideoScreenState extends State<VideoScreen> {
     });
   }
 
-  // Combined face detection handler that updates both the video playback and the learner recorder.
-  // Better dialog management approach
-void _handleFaceDetection(bool isDetected) {
-  // If video is over, ignore further face detection
-  if (_controller.value.position >= _controller.value.duration) return;
-  
-  // Only update if state actually changed
-  if (_isFaceDetected != isDetected) {
-    setState(() {
-      _isFaceDetected = isDetected;
-    });
-    
-    // Forward face detection status to the LearnerRecorder
-    _learnerRecorderKey.currentState?.updateFaceDetectionStatus(isDetected);
-    
-    // Manage video playback based on face detection
-    if (!isDetected) {
-      if (_controller.value.isPlaying) {
-        _controller.pause();
-        debugPrint("Video paused due to missing face");
-      }
-      
-      // Only show warning if not already shown
-      if (!_warningDialogActive) {
-        _showWarningDialog();
-      }
-    } else {
-      if (!_controller.value.isPlaying) {
-        _controller.play();
-        debugPrint("Video resumed as face is detected");
-      }
-      
-      // Better dialog dismissal logic
-      if (_warningDialogActive && mounted) {
-        // Use a flag to prevent multiple dismissal attempts
-        final wasActive = _warningDialogActive;
-        _warningDialogActive = false;
-        
-        // Safely dismiss the dialog
-        try {
-          Navigator.of(context, rootNavigator: true).pop();
-        } catch (error) {
-          debugPrint("Dialog dismissal error (likely already dismissed): $error");
-        }
-        
-        if (wasActive) {
-          debugPrint("Warning dialog dismissed due to face detection");
-        }
-      }
-    }
-  }
-}
+  void _handleFaceDetection(bool isDetected) {
+    if (!mounted || !_ready || _isFaceDetected == isDetected) return;
+    if (_controller.value.position >= _controller.value.duration) return;
 
-  // Displays a warning dialog when no face is detected.
-  void _showWarningDialog() {
-    _warningDialogActive = true;
-    showDialog(
-      context: context,
-      barrierDismissible: false, // User must tap OK.
-      builder: (context) => AlertDialog(
-        title: const Text("Face Not Detected"),
-        content: const Text("Please ensure your face is visible to continue watching the video."),
-        actions: [
-          TextButton(
-            onPressed: () {
-              // Dismiss dialog unconditionally.
-              Navigator.of(context, rootNavigator: true).pop();
-              _warningDialogActive = false;
-              Future.delayed(const Duration(milliseconds: 200), () {
-                if (!_isFaceDetected) {
-                  _showWarningDialog();
-                  debugPrint("Re-showing warning dialog as no face detected after OK");
-                } else {
-                  if (_controller.value.isInitialized && !_controller.value.isPlaying) {
-                    _controller.play();
-                    debugPrint("Video resumed after OK pressed, face detected");
-                  }
-                }
-              });
-            },
-            child: const Text("OK"),
-          ),
-        ],
-      ),
-    ).then((_) {
-      _warningDialogActive = false;
-    });
+    setState(() => _isFaceDetected = isDetected);
+    _learnerRecorderKey.currentState?.updateFaceDetectionStatus(isDetected);
+    if (isDetected) {
+      unawaited(_controller.play());
+    } else {
+      unawaited(_controller.pause());
+    }
   }
 
   // Displays a completion dialog when the video finishes.
@@ -231,17 +155,21 @@ void _handleFaceDetection(bool isDetected) {
   @override
   void dispose() {
     _timer?.cancel();
-    _controller.dispose();
+    final player = _video;
+    if (player != null) {
+      player.removeListener(_updateRemaining);
+      unawaited(player.dispose());
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     double progressValue = 0.0;
-    if (_controller.value.isInitialized && _controller.value.duration.inSeconds > 0) {
-      final durationSeconds = _controller.value.duration.inSeconds;
-      final positionSeconds = _controller.value.position.inSeconds;
-      progressValue = positionSeconds / durationSeconds;
+    if (_ready && _controller.value.duration.inMilliseconds > 0) {
+      final durationMs = _controller.value.duration.inMilliseconds;
+      final positionMs = _controller.value.position.inMilliseconds;
+      progressValue = (positionMs / durationMs).clamp(0.0, 1.0).toDouble();
     }
     
     return Scaffold(
@@ -259,7 +187,7 @@ void _handleFaceDetection(bool isDetected) {
           ),
         ),
         child: SafeArea(
-          child: _controller.value.isInitialized
+          child: _ready
               ? Stack(
                   children: [
                     Column(
@@ -310,9 +238,11 @@ void _handleFaceDetection(bool isDetected) {
                           width: double.infinity,
                           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
                           color: Colors.black.withAlpha(200),
-                          child: const Text(
-                            "You must watch the full video before continuing.",
-                            style: TextStyle(
+                          child: Text(
+                            _isFaceDetected
+                                ? 'Watch the full video before continuing.'
+                                : 'Lesson paused. Keep your face visible to continue.',
+                            style: const TextStyle(
                               color: Colors.white,
                               fontSize: 14,
                             ),
@@ -324,7 +254,7 @@ void _handleFaceDetection(bool isDetected) {
                     // LearnerRecorder (hidden) for recording learner’s face.
                     LearnerRecorder(
                       key: _learnerRecorderKey,
-                      sessionFolder: sessionFolder,
+                      sessionFolder: _sessionFolder,
                       onFaceStatusChanged: (detected) {
                         debugPrint("LearnerRecorder received face status: $detected");
                       },
@@ -341,8 +271,26 @@ void _handleFaceDetection(bool isDetected) {
                     ),
                   ],
                 )
-              : const Center(
-                  child: CircularProgressIndicator(color: Colors.white),
+              : Center(
+                  child: _startupError == null
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 24),
+                              child: Text(
+                                _startupError!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _retryStartup,
+                              child: const Text('Try again'),
+                            ),
+                          ],
+                        ),
                 ),
         ),
       ),

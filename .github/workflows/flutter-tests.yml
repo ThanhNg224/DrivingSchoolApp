@@ -2,7 +2,7 @@ name: Flutter tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'verify/**']
   pull_request:
     branches: [main]
 

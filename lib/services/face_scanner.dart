@@ -4,10 +4,12 @@ import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'dart:async';
 import 'dart:io';
 
-class FaceScanner extends StatefulWidget {
-  final Function(bool) onFaceDetected;
+import '../features/lesson/domain/face_presence.dart';
 
-  const FaceScanner({super.key, required this.onFaceDetected});
+class FaceScanner extends StatefulWidget {
+  final ValueChanged<FacePresence> onPresence;
+
+  const FaceScanner({super.key, required this.onPresence});
 
   @override
   State<FaceScanner> createState() => _FaceScannerState();
@@ -60,7 +62,7 @@ class _FaceScannerState extends State<FaceScanner> {
     } catch (e) {
       debugPrint("Error initializing camera: $e");
       // Report face not detected cause we can't verify
-      if (mounted) widget.onFaceDetected(false);
+      if (mounted) widget.onPresence(FacePresence.unavailable);
     }
   }
 
@@ -79,10 +81,12 @@ class _FaceScannerState extends State<FaceScanner> {
       final faces = await _faceDetector.processImage(
         InputImage.fromFilePath(picture.path),
       );
-      if (mounted) widget.onFaceDetected(faces.isNotEmpty);
+      if (mounted) {
+        widget.onPresence(faces.isEmpty ? FacePresence.absent : FacePresence.present);
+      }
     } catch (error) {
       debugPrint('Face presence check failed: ${error.runtimeType}');
-      if (mounted) widget.onFaceDetected(false);
+      if (mounted) widget.onPresence(FacePresence.unavailable);
     } finally {
       if (picture != null) {
         try {

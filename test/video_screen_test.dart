@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:driving_school_app/features/lesson/data/device_lesson_session_repository.dart';
+import 'package:driving_school_app/features/lesson/domain/lesson_mode.dart';
 import 'package:driving_school_app/pages/video_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +14,7 @@ void main() {
     var sessions = 0;
     await tester.pumpWidget(MaterialApp(
       home: VideoScreen(
+        mode: LessonMode.experimentalRecording,
         sessions: DeviceLessonSessionRepository(
           requestPermissions: () async {
           requests++;

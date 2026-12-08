@@ -30,6 +30,7 @@ dev_dependencies:
 flutter:
   assets:
     - assets/videos/siu.mp4
+    - assets/images/car.png
   uses-material-design: true
 
 flutter_icons:

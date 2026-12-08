@@ -1,6 +1,6 @@
 # Driving School App
 
-A Flutter prototype that pairs a bundled driving lesson with camera-based face presence detection. The lesson screen is designed to pause when a face is no longer detected and resume when detection returns.
+A Flutter driving-school demo with a bundled practice video. Start a camera-free preview, or choose camera-guided practice that pauses when a face is no longer detected. Finished practice sessions can be saved locally.
 
 ## Architecture
 
@@ -12,7 +12,7 @@ The [composition root](lib/main.dart) wires two feature boundaries: [demo sign-i
 - [Lesson screen](lib/pages/video_screen.dart): Video playback, remaining time, permission prompts, and face-detection callbacks.
 - [Session services](lib/services/): Camera permissions, face scanning with Google ML Kit, and chunked learner recording to a session folder.
 
-**Camera and microphone use:** The prototype can record both video and audio during a session. Use it only on a test device with informed consent. Face presence does not verify identity, attention, or completion for regulatory purposes. The local demo login is not suitable for real accounts.
+**Camera and microphone use:** The overview does not prompt for permissions. Preview does not use either sensor. Camera-guided practice requests the front camera when started; microphone and clip storage are available only with explicit experimental recording consent. Recording may be unavailable on devices that cannot share a front camera, and it stops without restarting after face loss or backgrounding. Face presence does not verify identity, attention, or completion for regulatory purposes. Practice counts and timestamps stay in app documents. Use only test devices with informed consent.
 
 ## Run locally
 
@@ -24,6 +24,6 @@ flutter test
 flutter run
 ```
 
-For a device check, sign in with the built-in demo username and password (`0` / `0`), grant permissions, and verify playback, pause/resume, and session recordings. Review or remove recordings before sharing the test device.
+For a device check, sign in with the built-in demo username and password (`0` / `0`). Preview first without permissions; separately test camera-guided pause/resume and opt-in recording with synthetic practice content. Review or remove recordings before sharing the test device.
 
-The [Flutter test workflow](.github/workflows/flutter-tests.yml) covers login validation, permission and storage decisions, startup failure/retry, and safe disposal. Native permissions, playback, ML Kit, and recording are outside that automated coverage.
+The [Flutter test workflow](.github/workflows/flutter-tests.yml) covers login, narrow-screen/large-text overview and route behavior, local progress, startup failure/retry, and safe disposal. Native permissions, playback, ML Kit, and recording are outside that automated coverage.

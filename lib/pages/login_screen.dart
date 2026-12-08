@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
 import '../features/auth/domain/demo_auth_repository.dart';
 import '../features/auth/presentation/login_controller.dart';
 
@@ -11,225 +12,131 @@ class LoginScreen extends StatefulWidget {
   final WidgetBuilder lessonBuilder;
 
   @override
-  LoginScreenState createState() => LoginScreenState();
+  State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class LoginScreenState extends State<LoginScreen> {
-  final _usernameController = TextEditingController();
-  final _passwordController = TextEditingController();
-  final _formKey = GlobalKey<FormState>();
-  bool _rememberMe = false;
-  late final LoginController _loginController;
-  bool get _isLoading => _loginController.isSubmitting;
-  int _tapCount = 0; // Counter for logo taps
-
-  @override
-  void initState() {
-    super.initState();
-    _loginController = LoginController(widget.auth)
-      ..addListener(_refreshLogin);
-  }
-
-  void _refreshLogin() => setState(() {});
-
-  void _openLesson() {
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute<void>(builder: widget.lessonBuilder),
-    );
-  }
-
-  Future<void> _login() async {
-    if (!_formKey.currentState!.validate()) return;
-    final result = await _loginController.submit(
-      _usernameController.text,
-      _passwordController.text,
-    );
-    if (!mounted) return;
-    if (result == LoginResult.accepted) {
-      _openLesson();
-    } else if (result != LoginResult.ignored) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result == LoginResult.rejected
-              ? 'Invalid credentials'
-              : 'Could not open the demo. Try again.'),
-          backgroundColor: Colors.red,
-        ),
-      );
-    }
-  }
-
-  void _handleLogoTap() {
-    setState(() => _tapCount++);
-    
-    if (_tapCount == 4) {
-      _openLesson();
-      _tapCount = 0; // Reset counter after navigation
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${4 - _tapCount} taps left to shortcut'),
-          duration: const Duration(milliseconds: 300),
-        ),
-      );
-    }
-  }
+class _LoginScreenState extends State<LoginScreen> {
+  final _form = GlobalKey<FormState>();
+  final _username = TextEditingController();
+  final _password = TextEditingController();
+  late final LoginController _login = LoginController(widget.auth);
+  String? _error;
+  bool _visible = false;
 
   @override
   void dispose() {
-    _loginController.removeListener(_refreshLogin);
-    _loginController.dispose();
-    _usernameController.dispose();
-    _passwordController.dispose();
+    _login.dispose();
+    _username.dispose();
+    _password.dispose();
     super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_login.isSubmitting || !_form.currentState!.validate()) return;
+    setState(() => _error = null);
+    final result = await _login.submit(_username.text, _password.text);
+    if (!mounted) return;
+    if (result == LoginResult.accepted) {
+      Navigator.pushReplacement<void, void>(
+        context,
+        MaterialPageRoute(builder: widget.lessonBuilder),
+      );
+    } else if (result != LoginResult.ignored) {
+      setState(() => _error = result == LoginResult.rejected
+          ? 'That demo username or password did not match.'
+          : 'Could not open the demo. Try again.');
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Colors.blue.shade300, Colors.blue.shade700],
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Card(
-                  elevation: 8,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(24.0),
-                    child: Form(
-                      key: _formKey,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // Logo with secret tap shortcut
-                          GestureDetector(
-                            onTap: _handleLogoTap,
-                            child: const CircleAvatar(
-                              radius: 50,
-                              backgroundColor: Colors.blue,
-                              child: Icon(
-                                Icons.drive_eta,
-                                size: 50,
-                                color: Colors.white,
+      appBar: AppBar(title: const Text('Driving School Demo')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Icon(
+                  Icons.directions_car_outlined,
+                  color: theme.colorScheme.primary,
+                  size: 60,
+                ),
+                const SizedBox(height: 16),
+                Text('Practice before the road', style: theme.textTheme.headlineSmall),
+                const SizedBox(height: 8),
+                const Text('Local demo only. Try username 0 and password 0. No account is created.'),
+                const SizedBox(height: 24),
+                Form(
+                  key: _form,
+                  child: ListenableBuilder(
+                    listenable: _login,
+                    builder: (context, _) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextFormField(
+                          key: const ValueKey('demo-username'),
+                          controller: _username,
+                          enabled: !_login.isSubmitting,
+                          decoration: const InputDecoration(labelText: 'Username'),
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
+                          validator: (value) => value == null || value.isEmpty
+                              ? 'Please enter username'
+                              : null,
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          key: const ValueKey('demo-password'),
+                          controller: _password,
+                          enabled: !_login.isSubmitting,
+                          obscureText: !_visible,
+                          textInputAction: TextInputAction.done,
+                          onFieldSubmitted: (_) => unawaited(_submit()),
+                          decoration: InputDecoration(
+                            labelText: 'Password',
+                            suffixIcon: IconButton(
+                              onPressed: () => setState(() => _visible = !_visible),
+                              tooltip: _visible ? 'Hide password' : 'Show password',
+                              icon: Icon(_visible ? Icons.visibility_off : Icons.visibility),
+                            ),
+                          ),
+                          validator: (value) => value == null || value.isEmpty
+                              ? 'Please enter password'
+                              : null,
+                        ),
+                        if (_error != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                _error!,
+                                style: TextStyle(color: theme.colorScheme.error),
                               ),
                             ),
                           ),
-                          const SizedBox(height: 24),
-                          // Rest of the login form remains the same...
-                          const Text(
-                            'Driving School',
-                            style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(height: 32),
-                          TextFormField(
-                            controller: _usernameController,
-                            decoration: InputDecoration(
-                              labelText: 'Username',
-                              prefixIcon: const Icon(Icons.person),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                            validator: (value) =>
-                                value == null || value.isEmpty ? 'Please enter username' : null,
-                          ),
-                          const SizedBox(height: 16),
-                          TextFormField(
-                            controller: _passwordController,
-                            decoration: InputDecoration(
-                              labelText: 'Password',
-                              prefixIcon: const Icon(Icons.lock),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                            obscureText: true,
-                            validator: (value) =>
-                                value == null || value.isEmpty ? 'Please enter password' : null,
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Checkbox(
-                                value: _rememberMe,
-                                onChanged: (value) {
-                                  setState(() {
-                                    _rememberMe = value ?? false;
-                                  });
-                                },
-                              ),
-                              const Text('Remember me'),
-                              const Spacer(),
-                              TextButton(
-                                onPressed: () {},
-                                child: const Text('Forgot Password?'),
-                              ),
-                            ],
-                          ),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 50,
-                            child: ElevatedButton(
-                              onPressed: _isLoading
-                                  ? null
-                                  : () => unawaited(_login()),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.blue,
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                              child: _isLoading
-                                  ? const SizedBox(
-                                      width: 24,
-                                      height: 24,
-                                      child: CircularProgressIndicator(
-                                        color: Colors.white,
-                                        strokeWidth: 2.5,
-                                      ),
-                                    )
-                                  : const Text(
-                                      'LOGIN',
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Text('Don\'t have an account?'),
-                              TextButton(
-                                onPressed: () {},
-                                child: const Text('Sign Up'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                        const SizedBox(height: 24),
+                        FilledButton(
+                          onPressed: _login.isSubmitting ? null : () => unawaited(_submit()),
+                          child: _login.isSubmitting
+                              ? const SizedBox.square(
+                                  dimension: 24,
+                                  child: CircularProgressIndicator(
+                                    semanticsLabel: 'Opening the demo',
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('Enter demo'),
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         ),

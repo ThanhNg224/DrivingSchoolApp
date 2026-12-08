@@ -25,7 +25,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>The front camera checks for a visible face when you start camera-guided practice. Preview mode does not use the camera.</string>
+	<string>The front camera checks face presence during camera-guided practice and records video only if you choose experimental recording. Preview does not use it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>The microphone adds sound to clips only when you choose experimental recording. Preview and camera-guided practice without recording do not use it.</string>
 	<key>UILaunchStoryboardName</key>

@@ -68,11 +68,11 @@ jobs:
                      "android.hardware.microphone"}
 
           def declarations(kind):
-              return set(re.findall(rf"^{kind}: name='([^']+)'", badging, re.M))
+              return set(re.findall(rf"^[ \t]*{kind}: name='([^']+)'", badging, re.M))
 
-          required = declarations("uses-feature") | declarations("uses-implied-feature")
+          required = declarations("uses-feature(?:-sdk-23)?") | declarations("uses-implied-feature(?:-sdk-23)?")
           missing_optional = sensors - declarations("uses-feature-not-required")
-          permissions = declarations("uses-permission")
+          permissions = declarations("uses-permission(?:-sdk-23)?")
           required_permissions = {"android.permission.CAMERA", "android.permission.RECORD_AUDIO"}
           shared_media = {"android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_IMAGES"}
           failures = [required & sensors, missing_optional,

@@ -53,3 +53,38 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter build apk --debug --no-pub
       - run: test -s build/app/outputs/flutter-apk/app-debug.apk
+      - name: Verify preview does not require camera or microphone hardware
+        run: |
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/driving-apk-badging.txt"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/driving-apk-manifest.xml"
+          python3 - "$RUNNER_TEMP/driving-apk-badging.txt" "$RUNNER_TEMP/driving-apk-manifest.xml" <<'PY'
+          import pathlib
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          badging = pathlib.Path(sys.argv[1]).read_text()
+          sensors = {"android.hardware.camera", "android.hardware.camera.any",
+                     "android.hardware.camera.front", "android.hardware.camera.autofocus",
+                     "android.hardware.microphone"}
+
+          def declarations(kind):
+              return set(re.findall(rf"^[ \t]*{kind}: name='([^']+)'", badging, re.M))
+
+          required = declarations("uses-feature(?:-sdk-23)?") | declarations("uses-implied-feature(?:-sdk-23)?")
+          missing_optional = sensors - declarations("uses-feature-not-required")
+          permissions = declarations("uses-permission(?:-sdk-23)?")
+          required_permissions = {"android.permission.CAMERA", "android.permission.RECORD_AUDIO"}
+          shared_media = {"android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_IMAGES"}
+          ns = '{http://schemas.android.com/apk/res/android}'
+          features = ET.parse(sys.argv[2]).getroot().findall('uses-feature')
+          xml_optional = {f.get(ns + 'name') for f in features if f.get(ns + 'required') == 'false'}
+          xml_required = {f.get(ns + 'name') for f in features if f.get(ns + 'required') != 'false'}
+          invalid_xml = (xml_required & sensors) | (sensors - xml_optional)
+          failures = [required & sensors, missing_optional, invalid_xml,
+                      required_permissions - permissions, shared_media & permissions]
+          if any(failures):
+              sys.exit(f"Unexpected APK sensor declarations or permissions: {failures}")
+          print("APK preview: camera and microphone hardware optional; no shared-media reads declared.")
+          PY

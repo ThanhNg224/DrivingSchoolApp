@@ -2,6 +2,10 @@
 
 A Flutter prototype that pairs a bundled driving lesson with camera-based face presence detection. The lesson screen is designed to pause when a face is no longer detected and resume when detection returns.
 
+## Architecture
+
+The [composition root](lib/main.dart) wires two feature boundaries: [demo sign-in](lib/features/auth/) and [lesson startup](lib/features/lesson/). Widgets render controller state; local auth, device permission/storage, and playback ownership are replaceable in tests. The camera and microphone adapters are kept outside the domain layer. Face presence is checked on-device; transient stills used to check presence are removed after each check.
+
 ## Explore the prototype
 
 - [Login screen](lib/pages/login_screen.dart): Local demo validation and entry into the lesson.
@@ -22,4 +26,4 @@ flutter run
 
 For a device check, sign in with the built-in demo username and password (`0` / `0`), grant permissions, and verify playback, pause/resume, and session recordings. Review or remove recordings before sharing the test device.
 
-The [Flutter test workflow](.github/workflows/flutter-tests.yml) covers login validation and safe disposal. Native permissions, playback, ML Kit, and recording are outside that automated coverage.
+The [Flutter test workflow](.github/workflows/flutter-tests.yml) covers login validation, permission and storage decisions, startup failure/retry, and safe disposal. Native permissions, playback, ML Kit, and recording are outside that automated coverage.

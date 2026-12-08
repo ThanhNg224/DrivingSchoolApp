@@ -2,7 +2,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'dart:async';
-import 'face_verification_service.dart';
+import 'dart:io';
 
 class FaceScanner extends StatefulWidget {
   final Function(bool) onFaceDetected;
@@ -35,10 +35,9 @@ class _FaceScannerState extends State<FaceScanner> {
   Future<void> _initializeCamera() async {
     try {
       final cameras = await availableCameras();
-      // Try to get the front camera for face detection
+      if (!mounted) return;
       final frontCamera = cameras.firstWhere(
         (camera) => camera.lensDirection == CameraLensDirection.front,
-        orElse: () => cameras.first,
       );
       
       _cameraController = CameraController(
@@ -61,7 +60,7 @@ class _FaceScannerState extends State<FaceScanner> {
     } catch (e) {
       debugPrint("Error initializing camera: $e");
       // Report face not detected cause we can't verify
-      widget.onFaceDetected(false);
+      if (mounted) widget.onFaceDetected(false);
     }
   }
 
@@ -73,37 +72,26 @@ class _FaceScannerState extends State<FaceScanner> {
     }
     
     _isProcessingFrame = true;
+    XFile? picture;
     try {
-      final XFile picture = await _cameraController!.takePicture();
-      await _detectFace(picture);
-    } catch (e) {
-      debugPrint("Error processing camera image: $e");
+      picture = await _cameraController!.takePicture();
+      if (!mounted) return;
+      final faces = await _faceDetector.processImage(
+        InputImage.fromFilePath(picture.path),
+      );
+      if (mounted) widget.onFaceDetected(faces.isNotEmpty);
+    } catch (error) {
+      debugPrint('Face presence check failed: ${error.runtimeType}');
+      if (mounted) widget.onFaceDetected(false);
     } finally {
-      if (mounted) {
-        _isProcessingFrame = false;
-      }
-    }
-  }
-
-  Future<void> _detectFace(XFile image) async {
-    final inputImage = InputImage.fromFilePath(image.path);
-    try {
-      final List<Face> faces = await _faceDetector.processImage(inputImage);
-      final bool faceDetected = faces.isNotEmpty;
-      
-      if (faceDetected) {
-        // Call the verifyFace API if a face is detected.
+      if (picture != null) {
         try {
-          await verifyFace(image.path);
-        } catch (apiError) {
-          debugPrint("Error calling verifyFace: $apiError");
+          await File(picture.path).delete();
+        } on FileSystemException {
+          debugPrint('Could not delete a temporary face scan.');
         }
       }
-      
-      // Always notify parent with the current detection state.
-      widget.onFaceDetected(faceDetected);
-    } catch (e) {
-      debugPrint("Error detecting face: $e");
+      _isProcessingFrame = false;
     }
   }
 

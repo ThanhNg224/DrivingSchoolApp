@@ -41,11 +41,11 @@ class LearnerRecorderState extends State<LearnerRecorder> {
   /// Initializes the camera for chunked recording.
   Future<void> _initializeRecorder() async {
     try {
-      // Get the available cameras and pick the front camera.
+      // Recording uses the front camera only.
       final cameras = await availableCameras();
+      if (!mounted) return;
       final frontCamera = cameras.firstWhere(
         (camera) => camera.lensDirection == CameraLensDirection.front,
-        orElse: () => cameras.first,
       );
 
       // Create a low-resolution camera controller for performance.

@@ -6,28 +6,33 @@ import 'package:video_player/video_player.dart';
 
 import '../services/learner_recorder.dart';
 import '../services/face_scanner.dart';
-import '../services/permission_service.dart';
-import '../services/session_manager.dart';
+import '../features/lesson/data/device_lesson_session_repository.dart';
+import '../features/lesson/domain/lesson_session_repository.dart';
+import '../features/lesson/presentation/lesson_startup_controller.dart';
 
 class VideoScreen extends StatefulWidget {
   const VideoScreen({
     super.key,
-    this.requestLessonPermissions = requestPermissions,
-    this.createLessonSession = createSessionFolder,
+    this.sessions = const DeviceLessonSessionRepository(),
   });
 
-  final Future<bool> Function() requestLessonPermissions;
-  final Future<Directory> Function() createLessonSession;
+  final LessonSessionRepository sessions;
 
   @override
   VideoScreenState createState() => VideoScreenState();
 }
 
 class VideoScreenState extends State<VideoScreen> {
-  VideoPlayerController? _video;
-  VideoPlayerController get _controller => _video!;
-  String? _startupError;
-  bool _ready = false;
+  late final LessonStartupController<VideoPlayerController> _startup;
+  VideoPlayerController get _controller => _startup.player!;
+  bool get _ready => _startup.status == LessonStartupStatus.ready;
+  String? get _startupError => switch (_startup.status) {
+    LessonStartupStatus.permissionDenied =>
+      'Camera and microphone permissions are needed.',
+    LessonStartupStatus.failed =>
+      'Could not open the lesson. Please try again.',
+    _ => null,
+  };
   Timer? _timer;
   Duration _remaining = Duration.zero;
   bool _isFaceDetected = true;
@@ -39,51 +44,29 @@ class VideoScreenState extends State<VideoScreen> {
   @override
   void initState() {
     super.initState();
-    unawaited(_askForPermissionsThenInit());
+    _startup = LessonStartupController(
+      sessions: widget.sessions,
+      createPlayer: () => VideoPlayerController.asset('assets/videos/siu.mp4'),
+      initializePlayer: (player) => player.initialize(),
+      startPlayback: (player) => player.play(),
+      disposePlayer: (player) => player.dispose(),
+    )..addListener(_onStartupChanged);
+    unawaited(_startup.start());
   }
 
-  Future<void> _askForPermissionsThenInit() async {
-    try {
-      final granted = await widget.requestLessonPermissions();
-      if (!mounted) return;
-      if (!granted) {
-        setState(() {
-          _startupError = 'Camera and microphone permissions are needed.';
-        });
-        return;
+  void _onStartupChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (_ready) {
+        _sessionFolder = Directory(_startup.session.directoryPath);
+        _remaining = _controller.value.duration;
+        _controller.addListener(_updateRemaining);
+        _startTimer();
       }
-      final folder = await widget.createLessonSession();
-      if (!mounted) return;
-      final player = VideoPlayerController.asset('assets/videos/siu.mp4');
-      _video = player;
-      await player.initialize();
-      if (!mounted) return;
-
-      await player.play();
-      if (!mounted) return;
-      setState(() {
-        _sessionFolder = folder;
-        _remaining = player.value.duration;
-        _ready = true;
-      });
-      player.addListener(_updateRemaining);
-      _startTimer();
-    } catch (_) {
-      if (!mounted) return;
-      final failedPlayer = _video;
-      _video = null;
-      if (failedPlayer != null) unawaited(failedPlayer.dispose());
-      setState(() {
-        _startupError = 'Could not open the lesson. Please try again.';
-      });
-    }
+    });
   }
 
-  void _retryStartup() {
-    if (_startupError == null) return;
-    setState(() => _startupError = null);
-    unawaited(_askForPermissionsThenInit());
-  }
+  void _retryStartup() => unawaited(_startup.start());
 
   void _updateRemaining() {
     if (!mounted || !_ready) return;
@@ -155,11 +138,9 @@ class VideoScreenState extends State<VideoScreen> {
   @override
   void dispose() {
     _timer?.cancel();
-    final player = _video;
-    if (player != null) {
-      player.removeListener(_updateRemaining);
-      unawaited(player.dispose());
-    }
+    _startup.removeListener(_onStartupChanged);
+    _startup.player?.removeListener(_updateRemaining);
+    _startup.dispose();
     super.dispose();
   }
 

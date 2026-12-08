@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:driving_school_app/features/lesson/data/device_lesson_session_repository.dart';
 import 'package:driving_school_app/pages/video_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,14 +13,16 @@ void main() {
     var sessions = 0;
     await tester.pumpWidget(MaterialApp(
       home: VideoScreen(
-        requestLessonPermissions: () async {
+        sessions: DeviceLessonSessionRepository(
+          requestPermissions: () async {
           requests++;
           return requests == 1 ? first.future : true;
         },
-        createLessonSession: () async {
+          createDirectory: () async {
           sessions++;
           throw StateError('storage not available');
-        },
+          },
+        ),
       ),
     ));
 
@@ -46,11 +49,13 @@ void main() {
     var sessions = 0;
     await tester.pumpWidget(MaterialApp(
       home: VideoScreen(
-        requestLessonPermissions: () => pending.future,
-        createLessonSession: () async {
+        sessions: DeviceLessonSessionRepository(
+          requestPermissions: () => pending.future,
+          createDirectory: () async {
           sessions++;
           throw StateError('screen has already been disposed');
-        },
+          },
+        ),
       ),
     ));
     await tester.pumpWidget(const SizedBox.shrink());

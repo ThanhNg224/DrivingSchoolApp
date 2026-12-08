@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'video_screen.dart';
+import '../features/auth/domain/demo_auth_repository.dart';
+import '../features/auth/presentation/login_controller.dart';
 
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  const LoginScreen({super.key, required this.auth, required this.lessonBuilder});
+
+  final DemoAuthRepository auth;
+  final WidgetBuilder lessonBuilder;
 
   @override
   LoginScreenState createState() => LoginScreenState();
@@ -13,31 +19,44 @@ class LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _rememberMe = false;
-  bool _isLoading = false;
+  late final LoginController _loginController;
+  bool get _isLoading => _loginController.isSubmitting;
   int _tapCount = 0; // Counter for logo taps
 
-  // Hard-coded credentials
-  final String validUsername1 = 'admin';
-  final String validPassword1 = '1234';
-  final String validUsername2 = '0';
-  final String validPassword2 = '0';
+  @override
+  void initState() {
+    super.initState();
+    _loginController = LoginController(widget.auth)
+      ..addListener(_refreshLogin);
+  }
 
-  void _login() {
-    if (_formKey.currentState!.validate()) {
-      if ((_usernameController.text == validUsername1 && _passwordController.text == validPassword1) ||
-          (_usernameController.text == validUsername2 && _passwordController.text == validPassword2)) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const VideoScreen()),
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Invalid credentials'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+  void _refreshLogin() => setState(() {});
+
+  void _openLesson() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute<void>(builder: widget.lessonBuilder),
+    );
+  }
+
+  Future<void> _login() async {
+    if (!_formKey.currentState!.validate()) return;
+    final result = await _loginController.submit(
+      _usernameController.text,
+      _passwordController.text,
+    );
+    if (!mounted) return;
+    if (result == LoginResult.accepted) {
+      _openLesson();
+    } else if (result != LoginResult.ignored) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result == LoginResult.rejected
+              ? 'Invalid credentials'
+              : 'Could not open the demo. Try again.'),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
   }
 
@@ -45,10 +64,7 @@ class LoginScreenState extends State<LoginScreen> {
     setState(() => _tapCount++);
     
     if (_tapCount == 4) {
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (context) => const VideoScreen()),
-      );
+      _openLesson();
       _tapCount = 0; // Reset counter after navigation
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -62,6 +78,8 @@ class LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _loginController.removeListener(_refreshLogin);
+    _loginController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -167,13 +185,9 @@ class LoginScreenState extends State<LoginScreen> {
                             width: double.infinity,
                             height: 50,
                             child: ElevatedButton(
-                              onPressed: _isLoading ? null : () async {
-                                setState(() => _isLoading = true);
-                                await Future.delayed(const Duration(seconds: 2));
-                                if (!mounted) return;
-                                setState(() => _isLoading = false);
-                                _login();
-                              },
+                              onPressed: _isLoading
+                                  ? null
+                                  : () => unawaited(_login()),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: Colors.blue,
                                 foregroundColor: Colors.white,

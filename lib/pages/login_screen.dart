@@ -78,6 +78,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         TextFormField(
+                          key: const ValueKey('demo-username'),
                           controller: _username,
                           enabled: !_login.isSubmitting,
                           decoration: const InputDecoration(labelText: 'Username'),
@@ -89,6 +90,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         const SizedBox(height: 16),
                         TextFormField(
+                          key: const ValueKey('demo-password'),
                           controller: _password,
                           enabled: !_login.isSubmitting,
                           obscureText: !_visible,

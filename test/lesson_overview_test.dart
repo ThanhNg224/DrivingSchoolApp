@@ -62,9 +62,17 @@ Future<void> _signIn(
       );
     },
   ));
-  final fields = find.byType(TextFormField);
-  await tester.enterText(fields.at(0), '0');
-  await tester.enterText(fields.at(1), '0');
+  final username = find.byKey(const ValueKey('demo-username'));
+  final password = find.byKey(const ValueKey('demo-password'));
+  if (username.evaluate().isEmpty) {
+    await tester.scrollUntilVisible(
+      username, 120, scrollable: find.byType(Scrollable).first,
+    );
+  }
+  await tester.ensureVisible(username);
+  await tester.enterText(username, '0');
+  await tester.ensureVisible(password);
+  await tester.enterText(password, '0');
   final signIn = find.text('Enter demo');
   await tester.ensureVisible(signIn);
   await tester.tap(signIn);
@@ -89,7 +97,13 @@ void main() {
     final opened = <LessonMode>[];
     await _signIn(tester, progress, opened);
     expect(opened, isEmpty);
-    expect(find.text('No practice completed yet.'), findsOneWidget);
+    final empty = find.text('No practice completed yet.');
+    if (empty.evaluate().isEmpty) {
+      await tester.scrollUntilVisible(
+        empty, 120, scrollable: find.byType(Scrollable).first,
+      );
+    }
+    expect(empty, findsOneWidget);
 
     await _tapShown(tester, 'Preview without camera');
     expect(opened, [LessonMode.preview]);

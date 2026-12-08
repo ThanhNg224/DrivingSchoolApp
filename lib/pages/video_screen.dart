@@ -6,7 +6,6 @@ import 'package:video_player/video_player.dart';
 
 import '../services/learner_recorder.dart';
 import '../services/face_scanner.dart';
-import '../features/lesson/data/device_lesson_session_repository.dart';
 import '../features/lesson/domain/face_presence.dart';
 import '../features/lesson/domain/lesson_mode.dart';
 import '../features/lesson/domain/lesson_session_repository.dart';
@@ -15,7 +14,7 @@ import '../features/lesson/presentation/lesson_startup_controller.dart';
 class VideoScreen extends StatefulWidget {
   const VideoScreen({
     super.key,
-    this.sessions = const DeviceLessonSessionRepository(),
+    required this.sessions,
     this.mode = LessonMode.facePresence,
   });
 

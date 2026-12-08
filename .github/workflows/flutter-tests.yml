@@ -53,3 +53,31 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter build apk --debug --no-pub
       - run: test -s build/app/outputs/flutter-apk/app-debug.apk
+      - name: Verify preview does not require camera or microphone hardware
+        run: |
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging \
+            build/app/outputs/flutter-apk/app-debug.apk > "$RUNNER_TEMP/driving-apk-badging.txt"
+          python3 - "$RUNNER_TEMP/driving-apk-badging.txt" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          badging = pathlib.Path(sys.argv[1]).read_text()
+          sensors = {"android.hardware.camera", "android.hardware.camera.any",
+                     "android.hardware.camera.front", "android.hardware.camera.autofocus",
+                     "android.hardware.microphone"}
+
+          def declarations(kind):
+              return set(re.findall(rf"^{kind}: name='([^']+)'", badging, re.M))
+
+          required = declarations("uses-feature") | declarations("uses-implied-feature")
+          missing_optional = sensors - declarations("uses-feature-not-required")
+          permissions = declarations("uses-permission")
+          required_permissions = {"android.permission.CAMERA", "android.permission.RECORD_AUDIO"}
+          shared_media = {"android.permission.READ_MEDIA_VIDEO", "android.permission.READ_MEDIA_IMAGES"}
+          failures = [required & sensors, missing_optional,
+                      required_permissions - permissions, shared_media & permissions]
+          if any(failures):
+              sys.exit(f"Unexpected APK sensor declarations or permissions: {failures}")
+          print("APK preview: camera and microphone hardware optional; no shared-media access declared.")
+          PY

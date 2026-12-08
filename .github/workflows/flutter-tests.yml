@@ -1,0 +1,29 @@
+name: Flutter tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: app
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: flutter/flutter
+          ref: 35c388afb57ef061d06a39b537336c87e0e3d1b1 # 3.29.0
+          path: flutter-sdk
+      - run: ../flutter-sdk/bin/flutter --version
+      - run: ../flutter-sdk/bin/flutter pub get --enforce-lockfile
+      - run: ../flutter-sdk/bin/flutter test

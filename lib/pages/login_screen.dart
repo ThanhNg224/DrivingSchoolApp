@@ -61,6 +61,13 @@ class LoginScreenState extends State<LoginScreen> {
   }
 
   @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Container(
@@ -163,8 +170,9 @@ class LoginScreenState extends State<LoginScreen> {
                               onPressed: _isLoading ? null : () async {
                                 setState(() => _isLoading = true);
                                 await Future.delayed(const Duration(seconds: 2));
-                                _login();
+                                if (!mounted) return;
                                 setState(() => _isLoading = false);
+                                _login();
                               },
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: Colors.blue,

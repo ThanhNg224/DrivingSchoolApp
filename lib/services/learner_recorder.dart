@@ -1,178 +1,109 @@
-
 import 'dart:async';
 import 'dart:io';
+
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as path;
 
-/// A widget that records the learner's camera feed in chunks.
-/// If the face is not detected, it stops recording and shows a warning.
+/// Experimental front-camera recorder. Once stopped, it cannot restart.
 class LearnerRecorder extends StatefulWidget {
-  /// The folder where all video chunks will be stored.
+  const LearnerRecorder({super.key, required this.sessionFolder});
+
   final Directory sessionFolder;
 
-  /// Callback to notify a parent widget about face status changes (optional).
-  final Function(bool)? onFaceStatusChanged;
-
-  const LearnerRecorder({
-    super.key,
-    required this.sessionFolder,
-    this.onFaceStatusChanged,
-  });
-
   @override
-  // Make the state class public so it can be referenced by GlobalKey<LearnerRecorderState>.
   LearnerRecorderState createState() => LearnerRecorderState();
 }
 
 class LearnerRecorderState extends State<LearnerRecorder> {
-  CameraController? _controller;
+  CameraController? _camera;
   Timer? _chunkTimer;
+  Future<void> _pending = Future<void>.value();
+  bool _ended = false;
   int _chunkIndex = 1;
-  bool _isRecording = false;
-  bool _faceDetected = true;
-  bool _lessonEnded = false;
+  late final Directory _folder;
+
   @override
   void initState() {
     super.initState();
-    _initializeRecorder();
+    _folder = widget.sessionFolder;
+    unawaited(_enqueue(_initialize));
   }
 
-  /// Initializes the camera for chunked recording.
-  Future<void> _initializeRecorder() async {
-    try {
-      // Recording uses the front camera only.
-      final cameras = await availableCameras();
-      if (!mounted) return;
-      final frontCamera = cameras.firstWhere(
-        (camera) => camera.lensDirection == CameraLensDirection.front,
-      );
-
-      // Create a low-resolution camera controller for performance.
-      _controller = CameraController(
-        frontCamera,
-        ResolutionPreset.low,
-        enableAudio: true, // or false, if you don't need audio
-      );
-
-      // Initialize the controller.
-      await _controller!.initialize();
-      if (!mounted) return;
-
-      setState(() {});
-      // Start the first recording chunk immediately.
-      _startRecordingChunk();
-    } catch (e) {
-      debugPrint("Error initializing LearnerRecorder: $e");
-    }
-  }
-
-  /// Call this when the lesson is over and you want to stop all recordings.
-Future<void> endSession() async {
-  _lessonEnded = true;        // Mark the session as ended
-  _chunkTimer?.cancel();      // Cancel any scheduled chunk timer
-  if (_isRecording) {
-    await _stopRecordingChunk();
-  }
-  debugPrint("Lesson ended. No further chunks will be recorded.");
-}
-
-  /// Starts a new chunk recording for 10 secs.
-  Future<void> _startRecordingChunk() async {
-  // Don't start if recording, controller issues, or lesson ended
-  if (_isRecording || 
-      _controller == null || 
-      !_controller!.value.isInitialized ||
-      _lessonEnded) {
-    debugPrint("Skipping chunk start due to state: recording=$_isRecording, controller=${_controller != null}, initialized=${_controller?.value.isInitialized}, ended=$_lessonEnded");
-    return;
-  }
-
-  try {
-    await _controller!.startVideoRecording();
-    setState(() => _isRecording = true);  // Use setState for all state changes
-    debugPrint("Started recording chunk $_chunkIndex");
-
-    _chunkTimer = Timer(const Duration(seconds: 10), () async {
-      await _stopRecordingChunk();
-      // Check conditions again before starting next chunk
-      if (_faceDetected && !_lessonEnded && mounted) {
-        _startRecordingChunk();
+  Future<void> _enqueue(Future<void> Function() work) {
+    _pending = _pending.then((_) async {
+      try {
+        await work();
+      } catch (error) {
+        debugPrint('Experimental recording unavailable: ${error.runtimeType}');
       }
     });
-  } catch (e) {
-    debugPrint("Error starting recording chunk: $e");
-    // Add recovery logic here - maybe retry after delay?
-    Future.delayed(Duration(seconds: 2), () {
-      if (!_lessonEnded && mounted) _startRecordingChunk();
+    return _pending;
+  }
+
+  Future<void> _initialize() async {
+    final cameras = await availableCameras();
+    if (_ended) return;
+    final front = cameras.firstWhere(
+      (camera) => camera.lensDirection == CameraLensDirection.front,
+    );
+    final camera = CameraController(front, ResolutionPreset.low, enableAudio: true);
+    _camera = camera;
+    await camera.initialize();
+    await _startChunk();
+  }
+
+  Future<void> _startChunk() async {
+    final camera = _camera;
+    if (_ended || camera == null || !camera.value.isInitialized) return;
+    await camera.startVideoRecording();
+    if (_ended) return;
+    _chunkTimer = Timer(const Duration(seconds: 10), () {
+      unawaited(_enqueue(() async {
+        await _saveChunk();
+        await _startChunk();
+      }));
     });
   }
-}
 
-
-  /// Stops the current chunk recording and saves the file.
-  Future<void> _stopRecordingChunk() async {
-    if (!_isRecording || _controller == null) return;
-
+  Future<void> _saveChunk() async {
+    final camera = _camera;
+    if (camera == null || !camera.value.isRecordingVideo) return;
+    final clip = await camera.stopVideoRecording();
+    final name = 'chunk_${_chunkIndex.toString().padLeft(2, '0')}.mp4';
     try {
-      final rawFile = await _controller!.stopVideoRecording();
-      _isRecording = false;
-
-      final String chunkFileName = 'chunk_${_chunkIndex.toString().padLeft(2, '0')}.mp4';
-      final String chunkPath = path.join(widget.sessionFolder.path, chunkFileName);
-      await rawFile.saveTo(chunkPath);
-      debugPrint("Saved chunk: $chunkPath");
-
+      await clip.saveTo(path.join(_folder.path, name));
       _chunkIndex++;
-    } catch (e) {
-      debugPrint("Error stopping recording chunk: $e");
     } finally {
-      _chunkTimer?.cancel();
+      try {
+        await File(clip.path).delete();
+      } on FileSystemException {
+        debugPrint('Could not remove the temporary recording file.');
+      }
     }
   }
 
-  Future<void> stopCurrentChunk() async {
-  if (_isRecording) {
-    await _stopRecordingChunk();
-  }
-}
-
-
-  /// Update face detection status from the FaceScanner.
-  /// If the face is lost, stop recording. If the face returns, resume recording.
-  Future<void> updateFaceDetectionStatus(bool detected) async {
-    setState(() {
-      _faceDetected = detected;
+  Future<void> endSession() {
+    if (_ended) return _pending;
+    _ended = true;
+    _chunkTimer?.cancel();
+    return _enqueue(() async {
+      final camera = _camera;
+      try {
+        await _saveChunk();
+      } finally {
+        _camera = null;
+        await camera?.dispose();
+      }
     });
-
-    // Notify parent widget if provided.
-    widget.onFaceStatusChanged?.call(detected);
-
-    if (!detected && _isRecording) {
-      // Stop the current recording chunk if the face is lost.
-      await _stopRecordingChunk();
-      // Optionally, show a warning if you like, or do so from the main screen.
-    } else if (detected && !_isRecording) {
-      // Face returned, resume chunk recording if no warning is active.
-      _startRecordingChunk();
-    }
   }
 
   @override
   void dispose() {
-    _chunkTimer?.cancel();
-    _controller?.dispose();
+    unawaited(endSession());
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    // Hidden widget that does not show a preview to the user.
-    return Offstage(
-      offstage: true,
-      child: (_controller != null && _controller!.value.isInitialized)
-          ? CameraPreview(_controller!)
-          : const SizedBox.shrink(),
-    );
-  }
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

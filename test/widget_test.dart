@@ -16,7 +16,7 @@ void main() {
   testWidgets('login requires a username and password', (tester) async {
     await tester.pumpWidget(const DrivingSchoolApp());
 
-    final login = find.widgetWithText(ElevatedButton, 'LOGIN');
+    final login = find.widgetWithText(FilledButton, 'Enter demo');
     await tester.ensureVisible(login);
     await tester.tap(login);
     await tester.pump();
@@ -31,7 +31,7 @@ void main() {
     await tester.enterText(fields.at(0), 'demo');
     await tester.enterText(fields.at(1), 'placeholder');
 
-    final login = find.widgetWithText(ElevatedButton, 'LOGIN');
+    final login = find.widgetWithText(FilledButton, 'Enter demo');
     await tester.ensureVisible(login);
     await tester.tap(login);
     await tester.pump();

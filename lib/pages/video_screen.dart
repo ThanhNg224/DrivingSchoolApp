@@ -7,6 +7,8 @@ import 'package:video_player/video_player.dart';
 import '../services/learner_recorder.dart';
 import '../services/face_scanner.dart';
 import '../features/lesson/data/device_lesson_session_repository.dart';
+import '../features/lesson/domain/face_presence.dart';
+import '../features/lesson/domain/lesson_mode.dart';
 import '../features/lesson/domain/lesson_session_repository.dart';
 import '../features/lesson/presentation/lesson_startup_controller.dart';
 
@@ -14,28 +16,36 @@ class VideoScreen extends StatefulWidget {
   const VideoScreen({
     super.key,
     this.sessions = const DeviceLessonSessionRepository(),
+    this.mode = LessonMode.facePresence,
   });
 
   final LessonSessionRepository sessions;
+  final LessonMode mode;
 
   @override
   VideoScreenState createState() => VideoScreenState();
 }
 
-class VideoScreenState extends State<VideoScreen> {
+class VideoScreenState extends State<VideoScreen> with WidgetsBindingObserver {
   late final LessonStartupController<VideoPlayerController> _startup;
   VideoPlayerController get _controller => _startup.player!;
   bool get _ready => _startup.status == LessonStartupStatus.ready;
   String? get _startupError => switch (_startup.status) {
     LessonStartupStatus.permissionDenied =>
-      'Camera and microphone permissions are needed.',
+      widget.mode.recordsMedia
+          ? 'Camera and microphone permissions are needed.'
+          : 'Camera permission is needed for camera-guided practice.',
     LessonStartupStatus.failed =>
       'Could not open the lesson. Please try again.',
     _ => null,
   };
   Timer? _timer;
   Duration _remaining = Duration.zero;
-  bool _isFaceDetected = true;
+  FacePresence _presence = FacePresence.checking;
+  bool _active = true;
+  bool _completed = false;
+  bool _recordingEnded = false;
+  bool get _hasFace => _presence == FacePresence.present;
   late Directory _sessionFolder;
 
   // Global key to access LearnerRecorder's state.
@@ -44,11 +54,14 @@ class VideoScreenState extends State<VideoScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _startup = LessonStartupController(
       sessions: widget.sessions,
       createPlayer: () => VideoPlayerController.asset('assets/videos/siu.mp4'),
       initializePlayer: (player) => player.initialize(),
-      startPlayback: (player) => player.play(),
+      startPlayback: (player) async {
+        if (!widget.mode.usesCamera) await player.play();
+      },
       disposePlayer: (player) => player.dispose(),
     )..addListener(_onStartupChanged);
     unawaited(_startup.start());
@@ -75,7 +88,7 @@ class VideoScreenState extends State<VideoScreen> {
     setState(() => _remaining = remaining.isNegative ? Duration.zero : remaining);
   }
 
-  // Timer that updates the remaining time and shows a completion dialog when the video ends.
+  // A completion is emitted once, only when playback reaches the end.
   void _startTimer() {
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_controller.value.isPlaying &&
@@ -85,49 +98,69 @@ class VideoScreenState extends State<VideoScreen> {
         });
       } else if (_controller.value.position >= _controller.value.duration) {
         _timer?.cancel();
-        _showCompletionDialog();
-        _learnerRecorderKey.currentState?.endSession();
+        if (_completed) return;
+        unawaited(_stopRecording());
+        setState(() => _completed = true);
       }
     });
   }
 
-  void _handleFaceDetection(bool isDetected) {
-    if (!mounted || !_ready || _isFaceDetected == isDetected) return;
-    if (_controller.value.position >= _controller.value.duration) return;
+  Future<void> _stopRecording() async {
+    await _learnerRecorderKey.currentState?.endSession();
+  }
 
-    setState(() => _isFaceDetected = isDetected);
-    _learnerRecorderKey.currentState?.updateFaceDetectionStatus(isDetected);
-    if (isDetected) {
-      unawaited(_controller.play());
-    } else {
-      unawaited(_controller.pause());
+  Future<void> _setPlayback(bool play) async {
+    final player = _startup.player;
+    if (player == null || !player.value.isInitialized) return;
+    try {
+      if (play) {
+        await player.play();
+      } else {
+        await player.pause();
+      }
+    } catch (error) {
+      debugPrint('Lesson playback control failed: ${error.runtimeType}');
     }
   }
 
-  // Displays a completion dialog when the video finishes.
-  void _showCompletionDialog() {
-  showDialog(
-    context: context,
-    barrierDismissible: false,
-    builder: (context) => AlertDialog(
-      title: const Text("Lesson Completed"),
-      content: const Text("You have finished watching the lesson video."),
-      actions: [
-        TextButton(
-          onPressed: () {
-            // Stop the current recording chunk
-            _learnerRecorderKey.currentState?.stopCurrentChunk();
+  void _handleFaceDetection(FacePresence presence) {
+    if (!mounted || !_ready || !_active || _completed || _presence == presence) return;
+    final lostFace = _hasFace && presence != FacePresence.present;
+    if (lostFace) unawaited(_stopRecording());
+    setState(() {
+      _presence = presence;
+      _recordingEnded = _recordingEnded || lostFace;
+    });
+    unawaited(_setPlayback(_hasFace));
+  }
 
-            Navigator.pop(context);
-            //Navigate to next screen or do other steps
-          },
-          child: const Text("Continue"),
-        ),
-      ],
-    ),
-  );
-}
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted || !_ready || !_active || _completed ||
+        state == AppLifecycleState.resumed) {
+      return;
+    }
+    unawaited(_stopRecording());
+    setState(() {
+      _active = false;
+      _recordingEnded = true;
+      _presence = FacePresence.checking;
+    });
+    unawaited(_setPlayback(false));
+  }
 
+  void _resume() {
+    setState(() => _active = true);
+    if (!widget.mode.usesCamera) unawaited(_setPlayback(true));
+  }
+
+  String get _statusMessage => switch (_presence) {
+    FacePresence.checking => 'Checking camera. Video is paused.',
+    FacePresence.present => 'Face visible.',
+    FacePresence.absent => 'Paused. Keep your face visible to continue.',
+    FacePresence.unavailable =>
+      'Camera unavailable. Return to the overview to preview instead.',
+  };
 
   // Helper to format a Duration as mm:ss.
   String _formatDuration(Duration duration) {
@@ -137,6 +170,7 @@ class VideoScreenState extends State<VideoScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _startup.removeListener(_onStartupChanged);
     _startup.player?.removeListener(_updateRemaining);
@@ -155,7 +189,7 @@ class VideoScreenState extends State<VideoScreen> {
     
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Lesson Video'),
+        title: Text(widget.mode.usesCamera ? 'Practice lesson' : 'Lesson preview'),
         centerTitle: true,
         backgroundColor: Colors.blueAccent,
       ),
@@ -171,108 +205,87 @@ class VideoScreenState extends State<VideoScreen> {
           child: _ready
               ? Stack(
                   children: [
-                    Column(
+                    ListView(
+                      padding: const EdgeInsets.all(16),
                       children: [
-                        // Progress bar and remaining time.
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                "Remaining: ${_formatDuration(_remaining)}",
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              LinearProgressIndicator(
-                                value: progressValue,
-                                backgroundColor: Colors.grey.shade800,
-                                valueColor: const AlwaysStoppedAnimation<Color>(Colors.green),
-                                minHeight: 8,
-                              ),
-                            ],
+                        if (!widget.mode.usesCamera)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 12),
+                            child: Text('Preview mode. No camera or microphone.',
+                              style: TextStyle(color: Colors.white)),
                           ),
+                        AspectRatio(
+                          aspectRatio: _controller.value.aspectRatio,
+                          child: VideoPlayer(_controller),
                         ),
-                        // Video player area.
-                        Expanded(
-                          flex: 9,
-                          child: Container(
-                            width: double.infinity,
-                            color: Colors.black,
-                            child: FittedBox(
-                              fit: BoxFit.contain,
-                              child: SizedBox(
-                                width: _controller.value.size.width,
-                                height: _controller.value.size.height,
-                                child: AbsorbPointer(
-                                  child: VideoPlayer(_controller),
-                                ),
-                              ),
+                        const SizedBox(height: 16),
+                        LinearProgressIndicator(
+                          value: progressValue,
+                          semanticsLabel: 'Lesson progress',
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Remaining: ${_formatDuration(_remaining)}',
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        const SizedBox(height: 16),
+                        if (_completed) ...[
+                          const Text('Practice complete.',
+                            style: TextStyle(color: Colors.white)),
+                          const SizedBox(height: 8),
+                          FilledButton(
+                            onPressed: () => Navigator.of(context).pop(true),
+                            child: const Text('Save practice and return'),
+                          ),
+                        ] else if (!_active)
+                          FilledButton(
+                            onPressed: _resume,
+                            child: const Text('Resume practice'),
+                          )
+                        else if (widget.mode.usesCamera)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(_statusMessage,
+                              style: const TextStyle(color: Colors.white)),
+                          ),
+                        if (widget.mode.recordsMedia && _recordingEnded && !_completed)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 12),
+                            child: Text(
+                              'Experimental recording will not restart during this practice.',
+                              style: TextStyle(color: Colors.white),
                             ),
                           ),
-                        ),
-                        // Instruction text.
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-                          color: Colors.black.withAlpha(200),
-                          child: Text(
-                            _isFaceDetected
-                                ? 'Watch the full video before continuing.'
-                                : 'Lesson paused. Keep your face visible to continue.',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
+                      ],
+                    ),
+                    if (widget.mode.usesCamera && _active && !_completed)
+                      FaceScanner(onPresence: _handleFaceDetection),
+                    if (widget.mode.recordsMedia &&
+                        _active && !_completed && !_recordingEnded && _hasFace)
+                      LearnerRecorder(
+                        key: _learnerRecorderKey,
+                        sessionFolder: _sessionFolder,
+                      ),
+                  ],
+                )
+              : _startupError == null
+                  ? const Center(child: CircularProgressIndicator(
+                      color: Colors.white, semanticsLabel: 'Opening the lesson'))
+                  : ListView(
+                      padding: const EdgeInsets.all(24),
+                      children: [
+                        Text(_startupError!, style: const TextStyle(color: Colors.white)),
+                        const SizedBox(height: 12),
+                        const Text('You can go back and preview without a camera.',
+                          style: TextStyle(color: Colors.white)),
+                        const SizedBox(height: 16),
+                        FilledButton(onPressed: _retryStartup, child: const Text('Try again')),
+                        OutlinedButton(
+                          onPressed: () => Navigator.of(context).maybePop(),
+                          child: const Text('Back to overview'),
                         ),
                       ],
                     ),
-                    // LearnerRecorder (hidden) for recording learner’s face.
-                    LearnerRecorder(
-                      key: _learnerRecorderKey,
-                      sessionFolder: _sessionFolder,
-                      onFaceStatusChanged: (detected) {
-                        debugPrint("LearnerRecorder received face status: $detected");
-                      },
-                    ),
-                    // FaceScanner widget for real-time face detection.
-                    FaceScanner(onFaceDetected: _handleFaceDetection),
-                    // Visual indicator for face detection status.
-                    Positioned(
-                      top: 50,
-                      right: 10,
-                      child: _isFaceDetected
-                          ? const Icon(Icons.check_circle, color: Colors.green, size: 40)
-                          : const Icon(Icons.warning, color: Colors.red, size: 40),
-                    ),
-                  ],
-                )
-              : Center(
-                  child: _startupError == null
-                      ? const CircularProgressIndicator(color: Colors.white)
-                      : Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 24),
-                              child: Text(
-                                _startupError!,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(color: Colors.white),
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _retryStartup,
-                              child: const Text('Try again'),
-                            ),
-                          ],
-                        ),
-                ),
         ),
       ),
     );
